@@ -2,11 +2,11 @@ name: MeshCore Bot
 version: "1.3.0"
 slug: meshcore_bot
 description: MeshCore radio bot with a sidebar web viewer. Connect a USB radio, a TCP companion, or Bluetooth Low Energy.
-url: https://github.com/agessaman/meshcore-bot
+url: https://github.com/draz911/meshcore-bot
 arch:
   - amd64
   - aarch64
-image: ghcr.io/agessaman/meshcore-bot-ha
+image: ghcr.io/draz911/meshcore-bot-ha
 # startup (application) and boot (auto) are Home Assistant defaults. The
 # add-on linter rejects a key that only restates its default, so both are
 # omitted. init is false because this image has no s6 init: the process

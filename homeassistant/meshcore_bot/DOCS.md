@@ -6,11 +6,11 @@ The add-on runs the MeshCore radio bot. Turn on **Show in sidebar** on its Info 
 
 1. In Home Assistant, open **Settings**, then **Add-ons**, then **Add-on store**.
 2. Open the menu in the upper corner and choose **Repositories**.
-3. Add `https://github.com/agessaman/meshcore-bot` and install **MeshCore Bot**.
+3. Add `https://github.com/draz911/meshcore-bot` and install **MeshCore Bot**.
 4. On the add-on's **Info** page, turn on **Show in sidebar**. This adds the web viewer to the sidebar; the **Open Web UI** button works either way.
 5. Start the add-on. The first start copies `config.ini.example` to `/config/config.ini` if the file is not there yet.
 
-The add-on is built for 64-bit systems (amd64 and aarch64). The image is `ghcr.io/agessaman/meshcore-bot-ha`.
+The add-on is built for 64-bit systems (amd64 and aarch64). The image is `ghcr.io/draz911/meshcore-bot-ha`.
 
 ## Options
 
