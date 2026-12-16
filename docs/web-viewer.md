@@ -267,6 +267,18 @@ One tape of what the bot's radio is hearing, newest first. It needs an admin ses
 
 Rows replayed from the database when the page opens sit under "Heard before you opened this page". The page keeps 300 rows; the server replays the newest 50 of each kind.
 
+### Traffic Map
+
+A map of the mesh that animates each packet the bot's radio hears along the route it took, hop by hop. Like Real-time it needs an admin session when `web_viewer_password` is set, since it reads the same live packet stream.
+
+- **How a route is drawn.** A flood packet's path lists the repeaters that relayed it, oldest first, ending at the one our radio heard; it is drawn from the sender through each repeater to the bot. A direct packet's path is the route still ahead, so it is drawn from the bot outward. Packets are spaced out by capture time, so a 2-second batch from the database poll plays back as it happened.
+- **Placing hops.** Path entries are 1–3 byte key prefixes, which collide. Each one is matched against located repeaters and room servers, choosing the candidate nearest the neighbouring hop (starting from the bot), and anything more than 400 km away is left unplaced. Unplaced hops show in italics in the feed and are bridged on the map with a dashed segment. The **hops placed on map** chip shows the share that resolved.
+- **Senders.** An advert names its sender exactly (and a sender the bot hasn't stored yet is placed from the advert's own position). Direct messages, requests, responses and path returns only carry a one-byte source hash, so the sender is a best guess near the first hop, shown with `~` and a dashed first segment. Channel messages and acks have no sender on the wire and start at the first repeater.
+- **Anchor.** Routes end at the bot's own radio: its contact row if it has one, else `[Bot] bot_latitude`/`bot_longitude`. Without a position, flood routes stop at the last repeater.
+- **Controls.** Colour is by packet type, and clicking a legend entry hides that type. **Pause** freezes the animation, the speed menu plays it at 0.5–4×, **Link heat** thickens each link by how many packets crossed it this session, **Companions** shows every located companion rather than only those that sent traffic, **Follow** pans to each new packet, and **Clear** wipes trails, heat and feed. Clicking a packet in the feed replays it.
+
+The 50 packets replayed when the page opens go into the feed and link heat without animating. Nodes come from `GET /api/traffic/nodes`, which defaults to contacts heard in the last 30 days.
+
 ### Repeater Contacts
 - Active repeater contacts
 - Location information (city/coordinates)
@@ -355,6 +367,9 @@ Rows replayed from the database when the page opens sit under "Heard before you 
 
 The viewer also provides JSON API endpoints:
 
+- `GET /api/traffic/nodes` - Every located contact of any role plus the bot's
+  own radio, for the Traffic Map. `days` limits it to contacts heard in that
+  many days (default 30; `0` for all). Admin-only
 - `GET /api/region-warnings` - Region-code settings, per-channel scope tallies,
   the daily series, today's warning budget, and recent warning decisions
 - `POST /api/region-warnings/settings` - Save `[Region_Warnings]` and queue a

@@ -2378,3 +2378,53 @@ class TestFaviconRoutes:
 
     def test_favicon_ico(self, viewer_with_db):
         self._check_route(viewer_with_db, '/favicon.ico')
+
+
+class TestTrafficMap:
+    def test_traffic_page_renders(self, viewer_with_db):
+        with viewer_with_db.app.test_client() as client:
+            response = client.get('/traffic')
+            assert response.status_code == 200
+            body = response.get_data(as_text=True)
+            assert 'traffic-map' in body
+            assert '/api/traffic/nodes' in body
+
+    def test_traffic_nodes_include_every_located_role(self, viewer_with_db):
+        recent = time.strftime('%Y-%m-%dT%H:%M:%S')
+        with sqlite3.connect(viewer_with_db.db_path, timeout=60) as conn:
+            conn.executemany(
+                """
+                INSERT INTO complete_contact_tracking
+                    (public_key, name, role, last_heard, latitude, longitude)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    ('AA' * 32, 'Rpt', 'repeater', recent, 45.0, -122.0),
+                    ('bb' * 32, 'Phone', 'companion', recent, 45.1, -122.1),
+                    ('cc' * 32, 'NoPos', 'companion', recent, None, None),
+                    ('dd' * 32, 'Stale', 'repeater', '2020-01-01T00:00:00', 45.0, -122.0),
+                ],
+            )
+            conn.commit()
+
+        with viewer_with_db.app.test_client() as client:
+            response = client.get('/api/traffic/nodes')
+            assert response.status_code == 200
+            nodes = json.loads(response.data)['nodes']
+            by_name = {node['name']: node for node in nodes}
+            assert set(by_name) == {'Rpt', 'Phone'}
+            assert by_name['Rpt']['public_key'] == 'aa' * 32
+            assert by_name['Phone']['role'] == 'companion'
+
+            response = client.get('/api/traffic/nodes?days=0')
+            names = {node['name'] for node in json.loads(response.data)['nodes']}
+            assert names == {'Rpt', 'Phone', 'Stale'}
+
+    def test_traffic_nodes_fall_back_to_configured_bot_position(self, viewer_with_db):
+        viewer_with_db.config.set('Bot', 'bot_latitude', '47.5')
+        viewer_with_db.config.set('Bot', 'bot_longitude', '-122.3')
+        with viewer_with_db.app.test_client() as client:
+            nodes = json.loads(client.get('/api/traffic/nodes').data)['nodes']
+            local = [node for node in nodes if node['is_local']]
+            assert len(local) == 1
+            assert (local[0]['latitude'], local[0]['longitude']) == (47.5, -122.3)

@@ -822,6 +822,11 @@
                             <i class="fas fa-broadcast-tower"></i> Real-time
                         </a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ 'active' if request.path == '/traffic' }}" href="{{ url_for('traffic') }}">
+                            <i class="fas fa-route"></i> Traffic Map
+                        </a>
+                    </li>
                     {% endif %}
                     <li class="nav-item">
                         <a class="nav-link {{ 'active' if request.path == '/contacts' }}" href="{{ url_for('contacts') }}">
