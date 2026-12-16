@@ -6,7 +6,7 @@
 #
 # BuildKit sets TARGETARCH to amd64 or arm64. Home Assistant calls arm64
 # aarch64; the matching stage records that name in io.hass.arch.
-ARG BASE_IMAGE=ghcr.io/draz911/meshcore-bot:latest
+ARG BASE_IMAGE=ghcr.io/draz911/meshcore-botgrl:latest
 ARG BUILD_VERSION=dev
 
 FROM ${BASE_IMAGE} AS addon-amd64

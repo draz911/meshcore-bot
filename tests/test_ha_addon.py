@@ -202,7 +202,7 @@ def test_addon_version_matches_pyproject() -> None:
     assert config["ports"][f"{VIEWER_PORT}/tcp"] is None
     assert config["ports_description"][f"{VIEWER_PORT}/tcp"]
     assert config["arch"] == ["amd64", "aarch64"]
-    assert config["image"] == "ghcr.io/draz911/meshcore-bot-ha"
+    assert config["image"] == "ghcr.io/draz911/meshcore-botgrl-ha"
     assert config["slug"] == "meshcore_bot"
     assert config["uart"] is True
     assert config["host_dbus"] is True
@@ -227,7 +227,7 @@ def test_repository_yaml() -> None:
     repo = load_yaml(ROOT / "repository.yaml")
     assert repo == {
         "name": "MeshCore Bot (draz911 fork)",
-        "url": "https://github.com/draz911/meshcore-bot",
+        "url": "https://github.com/draz911/meshcore-botGRL",
         "maintainer": "draz911",
     }
 
