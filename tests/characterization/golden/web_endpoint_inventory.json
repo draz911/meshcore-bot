@@ -1487,6 +1487,28 @@
    "POST"
   ]
  },
+ "/api/traffic/nodes": {
+  "GET locked anon": {
+   "content_type": "application/json",
+   "csp_script_src": "script-src 'self' 'unsafe-inline'",
+   "location": "",
+   "status": 401,
+   "x_content_type_options": "nosniff",
+   "x_frame_options": "SAMEORIGIN"
+  },
+  "GET open": {
+   "content_type": "application/json",
+   "csp_script_src": "script-src 'self' 'unsafe-inline'",
+   "location": "",
+   "status": 200,
+   "x_content_type_options": "nosniff",
+   "x_frame_options": "SAMEORIGIN"
+  },
+  "endpoint": "api_traffic_nodes",
+  "methods": [
+   "GET"
+  ]
+ },
  "/apple-touch-icon.png": {
   "GET locked anon": {
    "content_type": "image/png",
@@ -1954,6 +1976,28 @@
    "x_frame_options": "SAMEORIGIN"
   },
   "endpoint": "site_webmanifest",
+  "methods": [
+   "GET"
+  ]
+ },
+ "/traffic": {
+  "GET locked anon": {
+   "content_type": "text/html",
+   "csp_script_src": "script-src 'self' 'nonce-X'",
+   "location": "/login?next=/traffic",
+   "status": 302,
+   "x_content_type_options": "nosniff",
+   "x_frame_options": "SAMEORIGIN"
+  },
+  "GET open": {
+   "content_type": "text/html",
+   "csp_script_src": "script-src 'self' 'nonce-X'",
+   "location": "",
+   "status": 200,
+   "x_content_type_options": "nosniff",
+   "x_frame_options": "SAMEORIGIN"
+  },
+  "endpoint": "traffic",
   "methods": [
    "GET"
   ]
