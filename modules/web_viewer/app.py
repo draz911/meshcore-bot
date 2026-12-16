@@ -1095,6 +1095,7 @@ class BotDataViewer(DashboardSnapshotMixin, LiveStreamMixin, SocketClientsMixin,
                 'config_page',
                 'radio',
                 'realtime',
+                'traffic',
                 'contacts',
                 'plugins_page',
                 'greeter',
@@ -1205,6 +1206,11 @@ class BotDataViewer(DashboardSnapshotMixin, LiveStreamMixin, SocketClientsMixin,
         def realtime():
             """Real-time monitoring dashboard"""
             return render_template('realtime.html')
+
+        @self.app.route('/traffic')
+        def traffic():
+            """Live traffic map: packets animated hop by hop over the node map"""
+            return render_template('traffic.html')
 
         @self.app.route('/logs')
         def logs():
@@ -2815,6 +2821,93 @@ class BotDataViewer(DashboardSnapshotMixin, LiveStreamMixin, SocketClientsMixin,
                     return jsonify({'nodes': nodes})
             except Exception as e:
                 self.logger.error(f"Error getting mesh nodes: {e}")
+                return jsonify({'error': str(e)}), 500
+
+        @self.app.route('/api/traffic/nodes')
+        def api_traffic_nodes():
+            """Every located contact (any role) plus the local radio, for the live traffic map.
+
+            Unlike /api/mesh/nodes this includes companions and sensors: they
+            originate traffic, so the map needs them to place a packet's first hop.
+            Admin-only like the live packet socket that feeds the page.
+            """
+            try:
+                days = request.args.get('days', default=30, type=int)
+                if days is not None and days <= 0:
+                    days = None
+                with self._db_connection() as conn:
+                    query = """
+                        SELECT public_key, name, latitude, longitude, role,
+                               last_heard, last_advert_timestamp
+                        FROM complete_contact_tracking
+                        WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+                          AND latitude != 0 AND longitude != 0
+                    """
+                    params: list = []
+                    if days is not None:
+                        query += """
+                          AND COALESCE(NULLIF(last_heard, ''), last_advert_timestamp)
+                              >= datetime("now", "-" || ? || " days")
+                        """
+                        params.append(days)
+                    rows = conn.execute(query, params).fetchall()
+                    nodes = []
+                    for row in rows:
+                        public_key = (row['public_key'] or '').lower()
+                        if not public_key:
+                            continue
+                        try:
+                            latitude = float(row['latitude'])
+                            longitude = float(row['longitude'])
+                        except (TypeError, ValueError):
+                            continue
+                        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                            continue
+                        nodes.append({
+                            'public_key': public_key,
+                            'name': row['name'] or public_key[:8].upper(),
+                            'latitude': latitude,
+                            'longitude': longitude,
+                            'role': (row['role'] or 'companion').lower(),
+                            'is_local': False,
+                            'last_heard': row['last_heard'] or row['last_advert_timestamp'],
+                        })
+                    known = {node['public_key'] for node in nodes}
+                    for node in self._local_radio_nodes(conn, 2, None):
+                        if node['latitude'] is None or node['longitude'] is None:
+                            continue
+                        key = node['public_key']
+                        if key in known:
+                            # The radio's own contact row: mark it rather than duplicate it.
+                            for existing in nodes:
+                                if existing['public_key'] == key:
+                                    existing['is_local'] = True
+                                    existing['role'] = 'local'
+                            continue
+                        nodes.append({
+                            'public_key': key,
+                            'name': node['name'],
+                            'latitude': node['latitude'],
+                            'longitude': node['longitude'],
+                            'role': 'local',
+                            'is_local': True,
+                            'last_heard': node['last_heard'],
+                        })
+                    if not any(node['is_local'] for node in nodes):
+                        latitude, longitude = self._configured_bot_position()
+                        if latitude is not None and longitude is not None:
+                            nodes.append({
+                                'public_key': '',
+                                'name': (self.config.get('Bot', 'bot_name', fallback='') or 'Bot').strip() or 'Bot',
+                                'latitude': latitude,
+                                'longitude': longitude,
+                                'role': 'local',
+                                'is_local': True,
+                                'last_heard': None,
+                            })
+                return jsonify({'nodes': nodes})
+            except Exception as e:
+                self.logger.error(f"Error getting traffic nodes: {e}")
                 return jsonify({'error': str(e)}), 500
 
         @self.app.route('/api/mesh/edges')

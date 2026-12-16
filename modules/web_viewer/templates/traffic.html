@@ -1,0 +1,1034 @@
+{% extends "base.html" %}
+
+{% block title %}Traffic Map - MeshCore Bot Data Viewer{% endblock %}
+
+{% block content %}
+<!-- Map libraries are vendored under static/vendor/ so the page works offline. -->
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/maplibre-gl/maplibre-gl.css') }}" />
+
+<style>
+    /* Full-height map, like the mesh page: drop the footer and top gap here only. */
+    #traffic-container {
+        display: flex;
+        flex-direction: column;
+        height: calc(100vh - 78px);
+        gap: 0.5rem;
+    }
+    body:has(#traffic-container) footer { display: none; }
+    body:has(#traffic-container) .container-fluid.mt-4 { margin-top: 0.5rem !important; }
+
+    .traffic-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .traffic-title {
+        font-size: 1.3rem;
+        font-weight: 700;
+        white-space: nowrap;
+        margin: 0 0.5rem 0 0;
+    }
+    .traffic-chip {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.15;
+        background: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 3px 10px;
+    }
+    .traffic-chip-value { font-weight: 700; font-size: 0.95rem; }
+    .traffic-chip-label { font-size: 0.7rem; color: var(--text-muted); white-space: nowrap; }
+    .traffic-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; align-items: center; }
+    .traffic-controls .btn,
+    .traffic-controls .form-select {
+        background: var(--card-bg);
+        border: 1px solid var(--border-color);
+        color: var(--text-color);
+    }
+    .traffic-controls .btn:hover { background: var(--bg-tertiary); color: var(--text-color); }
+    .traffic-controls .btn.active { background: var(--bs-primary); border-color: var(--bs-primary); color: #fff; }
+
+    .traffic-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        gap: 0.5rem;
+    }
+    .traffic-map-wrap {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    #traffic-map { position: absolute; inset: 0; }
+    .traffic-basemap-fallback .leaflet-tile-pane {
+        filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+    }
+
+    .traffic-legend {
+        position: absolute;
+        left: 10px;
+        bottom: 10px;
+        z-index: 500;
+        background: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 6px 8px;
+        font-size: 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        max-width: 60%;
+    }
+    .traffic-legend-title { font-weight: 700; color: var(--text-muted); margin-bottom: 2px; }
+    .traffic-legend button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        background: none;
+        border: 0;
+        padding: 1px 2px;
+        color: var(--text-color);
+        text-align: left;
+        cursor: pointer;
+    }
+    .traffic-legend button.off { opacity: 0.35; text-decoration: line-through; }
+    .traffic-swatch {
+        width: 18px;
+        height: 4px;
+        border-radius: 2px;
+        flex: none;
+    }
+    .traffic-overlay-msg {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 500;
+        background: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 0.85rem;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+    }
+
+    .traffic-feed {
+        width: 340px;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        background: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    .traffic-feed-header {
+        padding: 6px 10px;
+        font-weight: 700;
+        border-bottom: 1px solid var(--border-color);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+    .traffic-feed-list { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+    .traffic-feed-item {
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--border-color);
+        cursor: pointer;
+        font-size: 0.8rem;
+    }
+    .traffic-feed-item:hover { background: var(--bg-tertiary); }
+    .traffic-feed-item.history { opacity: 0.7; }
+    .traffic-feed-top { display: flex; align-items: center; gap: 6px; }
+    .traffic-type-badge {
+        font-size: 0.68rem;
+        font-weight: 700;
+        border-radius: 4px;
+        padding: 0 5px;
+        color: #fff;
+    }
+    .traffic-feed-time { color: var(--text-muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+    .traffic-feed-route { margin-top: 2px; word-break: break-word; }
+    .traffic-feed-route .unresolved { color: var(--text-muted); font-style: italic; }
+    .traffic-feed-meta { color: var(--text-muted); font-size: 0.72rem; }
+    .traffic-feed-empty { padding: 12px; color: var(--text-muted); font-size: 0.85rem; }
+
+    @media (max-width: 991.98px) {
+        #traffic-container { height: auto; }
+        .traffic-body { flex-direction: column; }
+        .traffic-map-wrap { height: 65vh; flex: none; }
+        .traffic-feed { width: auto; height: 40vh; }
+    }
+</style>
+
+<div id="traffic-container">
+    <div class="traffic-header">
+        <h1 class="traffic-title"><i class="fas fa-route"></i> Live Traffic</h1>
+        <div class="traffic-chip">
+            <span class="traffic-chip-value" id="stat-rate">0</span>
+            <span class="traffic-chip-label">packets / min</span>
+        </div>
+        <div class="traffic-chip">
+            <span class="traffic-chip-value" id="stat-total">0</span>
+            <span class="traffic-chip-label">packets this session</span>
+        </div>
+        <div class="traffic-chip">
+            <span class="traffic-chip-value" id="stat-resolved">–</span>
+            <span class="traffic-chip-label">hops placed on map</span>
+        </div>
+        <div class="traffic-chip">
+            <span class="traffic-chip-value" id="stat-nodes">0</span>
+            <span class="traffic-chip-label">located nodes</span>
+        </div>
+        <div class="traffic-controls">
+            <button type="button" class="btn btn-sm" id="btn-pause" title="Pause animation">
+                <i class="fas fa-pause"></i> <span>Pause</span>
+            </button>
+            <select class="form-select form-select-sm w-auto" id="sel-speed" title="Animation speed" aria-label="Animation speed">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+            </select>
+            <button type="button" class="btn btn-sm active" id="btn-heat" title="Show links that carried traffic this session">
+                <i class="fas fa-fire"></i> Link heat
+            </button>
+            <button type="button" class="btn btn-sm" id="btn-companions" title="Show every located companion, not only those that sent traffic">
+                <i class="fas fa-user"></i> Companions
+            </button>
+            <button type="button" class="btn btn-sm" id="btn-follow" title="Pan to each new packet">
+                <i class="fas fa-crosshairs"></i> Follow
+            </button>
+            <button type="button" class="btn btn-sm" id="btn-clear" title="Clear trails, heat and feed">
+                <i class="fas fa-eraser"></i> Clear
+            </button>
+        </div>
+    </div>
+
+    <div class="traffic-body">
+        <div class="traffic-map-wrap" id="traffic-map-wrap">
+            <div id="traffic-map"></div>
+            <div class="traffic-overlay-msg" id="traffic-status" hidden></div>
+            <div class="traffic-legend" id="traffic-legend" aria-label="Packet types (click to filter)">
+                <div class="traffic-legend-title">Packet type</div>
+            </div>
+        </div>
+        <aside class="traffic-feed" aria-label="Recent packets">
+            <div class="traffic-feed-header">
+                <span>Recent packets</span>
+                <small class="text-muted">click to replay</small>
+            </div>
+            <ul class="traffic-feed-list" id="traffic-feed">
+                <li class="traffic-feed-empty" id="traffic-feed-empty">Waiting for packets…</li>
+            </ul>
+        </aside>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<!-- MapLibre GL + Leaflet bridge for the dark vector basemap; fires `maplibre-ready`. -->
+<script type="module" src="{{ url_for('static', filename='js/maplibre_loader.mjs') }}"></script>
+
+<script nonce="{{ g.csp_nonce }}">
+(function () {
+    'use strict';
+
+    /* ------------------------------------------------------------------
+     * Configuration
+     * ------------------------------------------------------------------ */
+    // Packet type groups and their colours. Each group is a legend entry
+    // and a filter toggle.
+    const TYPE_GROUPS = [
+        { id: 'advert', label: 'Advert', color: '#f59e0b', types: ['ADVERT'] },
+        { id: 'text', label: 'Direct message', color: '#3b82f6', types: ['TXT_MSG'] },
+        { id: 'channel', label: 'Channel message', color: '#10b981', types: ['GRP_TXT', 'GRP_DATA'] },
+        { id: 'request', label: 'Request / response', color: '#8b5cf6', types: ['REQ', 'RESPONSE', 'ANON_REQ'] },
+        { id: 'path', label: 'Path return', color: '#ec4899', types: ['PATH'] },
+        { id: 'ack', label: 'Ack', color: '#94a3b8', types: ['ACK'] },
+        { id: 'trace', label: 'Trace', color: '#06b6d4', types: ['TRACE'] },
+        { id: 'other', label: 'Other', color: '#a3a3a3', types: [] },
+    ];
+    const GROUP_BY_TYPE = {};
+    TYPE_GROUPS.forEach(group => group.types.forEach(type => { GROUP_BY_TYPE[type] = group; }));
+    const OTHER_GROUP = TYPE_GROUPS[TYPE_GROUPS.length - 1];
+
+    const HOP_BASE_MS = 450;          // time per hop before distance is added
+    const HOP_MS_PER_KM = 12;         // extra time per km so long links look long
+    const HOP_MAX_MS = 1600;
+    const TRAIL_FADE_MS = 5000;       // how long a finished trail lingers
+    const MAX_ACTIVE = 80;            // concurrent animations before the oldest is dropped
+    const MAX_FEED = 150;
+    const MAX_HOP_KM = 400;           // a hop longer than this is treated as a mis-resolved prefix
+    const HISTORY_SLACK_S = 15;       // replayed rows older than page load minus this are history
+
+    const ROLE_STYLE = {
+        repeater: { radius: 5, color: '#1d4ed8', fill: '#3b82f6' },
+        roomserver: { radius: 5, color: '#6d28d9', fill: '#a78bfa' },
+        companion: { radius: 3.5, color: '#475569', fill: '#94a3b8' },
+        sensor: { radius: 3.5, color: '#0f766e', fill: '#5eead4' },
+        local: { radius: 8, color: '#9a3412', fill: '#f97316' },
+    };
+
+    /* ------------------------------------------------------------------
+     * State
+     * ------------------------------------------------------------------ */
+    let map = null;
+    let baseTileLayer = null;
+    const nodeLayer = L.layerGroup();
+    const companionLayer = L.layerGroup();
+    const heatLayer = L.layerGroup();
+    const trailLayer = L.layerGroup();
+
+    let nodes = [];                   // all located nodes
+    const nodesByKey = new Map();     // public_key -> node
+    let repeaters = [];               // nodes that can appear in a path
+    let localNode = null;
+    const markers = new Map();        // public_key -> circleMarker
+
+    const disabledGroups = new Set();
+    let paused = false;
+    let speed = 1;
+    let showHeat = true;
+    let showAllCompanions = false;
+    let follow = false;
+
+    const linkHeat = new Map();       // "keyA|keyB" -> { count, line, a, b }
+    const active = [];                // running animations
+    const rings = [];                 // arrival pulses
+    let clock = 0;                    // animation clock (ms), stops while paused
+    let lastFrame = null;
+
+    const pageLoadedAt = Date.now() / 1000;
+    let liveOffset = null;            // maps stream_ts to performance.now() for smooth playback
+    const recentTimes = [];
+    let totalPackets = 0;
+    let hopsTotal = 0;
+    let hopsResolved = 0;
+
+    /* ------------------------------------------------------------------
+     * Helpers
+     * ------------------------------------------------------------------ */
+    const $ = id => document.getElementById(id);
+
+    function groupFor(typeName) {
+        return GROUP_BY_TYPE[typeName] || OTHER_GROUP;
+    }
+
+    function distanceKm(a, b) {
+        const R = 6371;
+        const toRad = d => d * Math.PI / 180;
+        const dLat = toRad(b.latitude - a.latitude);
+        const dLon = toRad(b.longitude - a.longitude);
+        const h = Math.sin(dLat / 2) ** 2
+            + Math.cos(toRad(a.latitude)) * Math.cos(toRad(b.latitude)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+
+    function hexByte(hex, index) {
+        const value = parseInt(hex.substr(index * 2, 2), 16);
+        return Number.isNaN(value) ? null : value;
+    }
+
+    function int32le(hex, index) {
+        const bytes = [0, 1, 2, 3].map(i => hexByte(hex, index + i));
+        if (bytes.some(b => b === null)) return null;
+        return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
+    }
+
+    function shortKey(key) {
+        return (key || '').slice(0, 8).toUpperCase();
+    }
+
+    function setStatus(text) {
+        const el = $('traffic-status');
+        el.textContent = text || '';
+        el.hidden = !text;
+    }
+
+    function tooltipFor(node) {
+        const el = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = node.name || shortKey(node.public_key);
+        el.appendChild(strong);
+        const meta = document.createElement('div');
+        meta.textContent = `${node.role || 'node'}${node.public_key ? ' · ' + shortKey(node.public_key) : ''}`;
+        el.appendChild(meta);
+        return el;
+    }
+
+    /* ------------------------------------------------------------------
+     * Nodes
+     * ------------------------------------------------------------------ */
+    function isRepeaterRole(role) {
+        return role === 'repeater' || role === 'roomserver';
+    }
+
+    function addNode(node) {
+        if (node.public_key && nodesByKey.has(node.public_key)) return nodesByKey.get(node.public_key);
+        nodes.push(node);
+        if (node.public_key) nodesByKey.set(node.public_key, node);
+        if (isRepeaterRole(node.role)) repeaters.push(node);
+        if (node.is_local && !localNode) localNode = node;
+        if (isRepeaterRole(node.role) || node.is_local || showAllCompanions) ensureMarker(node);
+        $('stat-nodes').textContent = nodes.length;
+        return node;
+    }
+
+    function ensureMarker(node) {
+        const key = node.public_key || '__local__';
+        if (markers.has(key)) return markers.get(key);
+        const style = ROLE_STYLE[node.is_local ? 'local' : node.role] || ROLE_STYLE.companion;
+        const marker = L.circleMarker([node.latitude, node.longitude], {
+            radius: style.radius,
+            color: style.color,
+            weight: node.is_local ? 2.5 : 1.5,
+            fillColor: style.fill,
+            fillOpacity: 0.9,
+        });
+        marker.bindTooltip(tooltipFor(node), { direction: 'top', offset: [0, -4] });
+        const layer = (isRepeaterRole(node.role) || node.is_local) ? nodeLayer : companionLayer;
+        marker.addTo(layer);
+        markers.set(key, marker);
+        return marker;
+    }
+
+    function nearest(candidates, ref) {
+        if (!candidates.length) return null;
+        if (!ref) return candidates.length === 1 ? candidates[0] : null;
+        let best = null;
+        let bestKm = Infinity;
+        for (const candidate of candidates) {
+            const km = distanceKm(candidate, ref);
+            if (km < bestKm) { best = candidate; bestKm = km; }
+        }
+        return bestKm <= MAX_HOP_KM ? best : null;
+    }
+
+    // A path hop is a 1–3 byte public-key prefix of a repeater. Prefixes
+    // collide, so pick the candidate nearest the neighbouring hop.
+    function resolveHop(prefix, ref) {
+        const p = String(prefix || '').toLowerCase();
+        if (!p) return null;
+        const candidates = repeaters.filter(n => n.public_key.startsWith(p));
+        return nearest(candidates, ref || localNode);
+    }
+
+    function resolveAnyByPrefix(prefix, ref) {
+        const p = String(prefix || '').toLowerCase();
+        if (!p) return null;
+        const candidates = nodes.filter(n => n.public_key && !n.is_local && n.public_key.startsWith(p));
+        return nearest(candidates, ref || localNode);
+    }
+
+    // Parse the advertiser's identity (and position, if it sent one) from an
+    // ADVERT payload: pubkey(32) timestamp(4) signature(64) flags(1) [lat lon] ...
+    function parseAdvert(payloadHex) {
+        if (!payloadHex || payloadHex.length < 202) return null;
+        const publicKey = payloadHex.slice(0, 64).toLowerCase();
+        const flags = hexByte(payloadHex, 100);
+        const result = { public_key: publicKey, latitude: null, longitude: null, name: null, role: 'companion' };
+        if (flags === null) return result;
+        result.role = { 1: 'companion', 2: 'repeater', 3: 'roomserver', 4: 'sensor' }[flags & 0x0f] || 'companion';
+        let offset = 101;
+        if (flags & 0x10) {
+            const lat = int32le(payloadHex, offset);
+            const lon = int32le(payloadHex, offset + 4);
+            offset += 8;
+            if (lat !== null && lon !== null && (lat !== 0 || lon !== 0)) {
+                result.latitude = lat / 1e6;
+                result.longitude = lon / 1e6;
+            }
+        }
+        if (flags & 0x20) offset += 2;
+        if (flags & 0x40) offset += 2;
+        if (flags & 0x80 && payloadHex.length > offset * 2) {
+            try {
+                const bytes = new Uint8Array(payloadHex.slice(offset * 2).match(/../g).map(b => parseInt(b, 16)));
+                result.name = new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/\0.*$/, '').trim() || null;
+            } catch {
+                result.name = null;
+            }
+        }
+        return result;
+    }
+
+    // Who sent the packet, when the payload says so.
+    function resolveOrigin(packet, firstHop) {
+        const type = packet.payload_type_name;
+        const payload = String(packet.payload_hex || '');
+        if (type === 'ADVERT') {
+            const advert = parseAdvert(payload);
+            if (!advert) return null;
+            let node = nodesByKey.get(advert.public_key);
+            if (!node && advert.latitude !== null
+                && Math.abs(advert.latitude) <= 90 && Math.abs(advert.longitude) <= 180) {
+                node = addNode({
+                    public_key: advert.public_key,
+                    name: advert.name || shortKey(advert.public_key),
+                    latitude: advert.latitude,
+                    longitude: advert.longitude,
+                    role: advert.role,
+                    is_local: false,
+                });
+            }
+            return node ? { node, exact: true } : null;
+        }
+        if (type === 'ANON_REQ' && payload.length >= 66) {
+            const node = nodesByKey.get(payload.slice(2, 66).toLowerCase());
+            return node ? { node, exact: true } : null;
+        }
+        if (['REQ', 'RESPONSE', 'TXT_MSG', 'PATH'].includes(type) && payload.length >= 4) {
+            // dest_hash(1) src_hash(1): a one-byte hash is only a guess.
+            const node = resolveAnyByPrefix(payload.slice(2, 4), firstHop);
+            return node ? { node, exact: false } : null;
+        }
+        return null;
+    }
+
+    /* ------------------------------------------------------------------
+     * Route building
+     * ------------------------------------------------------------------ */
+    function isFlood(packet) {
+        const route = String(packet.route_type_name || '');
+        return route === 'FLOOD' || route === 'TRANSPORT_FLOOD';
+    }
+
+    // Returns { stops: [{node|null, label, guess}], resolved, total }.
+    function buildRoute(packet) {
+        const path = Array.isArray(packet.path) ? packet.path.map(String) : [];
+        const hops = new Array(path.length).fill(null);
+        let resolved = 0;
+
+        if (isFlood(packet)) {
+            // A flood path lists the repeaters that relayed it, oldest first;
+            // the last one is our radio's neighbour, so resolve from our end.
+            let ref = localNode;
+            for (let i = path.length - 1; i >= 0; i--) {
+                const node = resolveHop(path[i], ref);
+                hops[i] = node;
+                if (node) { ref = node; resolved++; }
+            }
+        } else {
+            // A direct path is the route still ahead; we heard it near us.
+            let ref = localNode;
+            for (let i = 0; i < path.length; i++) {
+                const node = resolveHop(path[i], ref);
+                hops[i] = node;
+                if (node) { ref = node; resolved++; }
+            }
+        }
+
+        const firstHop = hops.find(Boolean) || localNode;
+        const origin = resolveOrigin(packet, firstHop);
+        const stops = [];
+        if (isFlood(packet)) {
+            stops.push(origin ? { node: origin.node, label: origin.node.name, guess: !origin.exact }
+                : { node: null, label: 'unknown sender' });
+            path.forEach((prefix, i) => stops.push({ node: hops[i], label: hops[i] ? hops[i].name : prefix }));
+            if (localNode) stops.push({ node: localNode, label: localNode.name, local: true });
+        } else {
+            if (localNode) stops.push({ node: localNode, label: localNode.name, local: true });
+            path.forEach((prefix, i) => stops.push({ node: hops[i], label: hops[i] ? hops[i].name : prefix }));
+        }
+        return { stops, resolved, total: path.length, origin };
+    }
+
+    // Consecutive placed stops become animated segments; an unplaced stop
+    // between two placed ones is bridged with a dashed segment.
+    function segmentsFor(route) {
+        const placed = [];
+        let gapBefore = false;
+        for (const stop of route.stops) {
+            if (stop.node) {
+                placed.push({ node: stop.node, gap: gapBefore || !!stop.guess });
+                gapBefore = false;
+            } else if (placed.length) {
+                gapBefore = true;
+            }
+        }
+        const segments = [];
+        for (let i = 1; i < placed.length; i++) {
+            const a = placed[i - 1].node;
+            const b = placed[i].node;
+            if (a === b) continue;
+            segments.push({ a, b, dashed: placed[i].gap || (i === 1 && placed[0].gap) });
+        }
+        return segments;
+    }
+
+    /* ------------------------------------------------------------------
+     * Link heat
+     * ------------------------------------------------------------------ */
+    function bumpHeat(a, b) {
+        const ka = a.public_key || '__local__';
+        const kb = b.public_key || '__local__';
+        const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+        let entry = linkHeat.get(key);
+        if (!entry) {
+            entry = {
+                count: 0,
+                line: L.polyline([[a.latitude, a.longitude], [b.latitude, b.longitude]], {
+                    color: '#f43f5e', opacity: 0.3, weight: 1, interactive: true,
+                }),
+            };
+            entry.line.addTo(heatLayer);
+            linkHeat.set(key, entry);
+        }
+        entry.count++;
+        entry.line.setStyle({
+            weight: Math.min(9, 1 + Math.log2(entry.count) * 1.5),
+            opacity: Math.min(0.75, 0.25 + entry.count * 0.03),
+        });
+        const tip = document.createElement('div');
+        tip.textContent = `${a.name} ↔ ${b.name}: ${entry.count} packet${entry.count === 1 ? '' : 's'}`;
+        entry.line.bindTooltip(tip, { sticky: true });
+    }
+
+    /* ------------------------------------------------------------------
+     * Animation
+     * ------------------------------------------------------------------ */
+    function hopDuration(segment) {
+        const km = distanceKm(segment.a, segment.b);
+        return Math.min(HOP_MAX_MS, HOP_BASE_MS + km * HOP_MS_PER_KM);
+    }
+
+    function startAnimation(segments, color) {
+        if (!segments.length || !map) return;
+        while (active.length >= MAX_ACTIVE) removeAnimation(active[0]);
+        const anim = {
+            segments,
+            color,
+            index: 0,
+            segmentStart: clock,
+            durations: segments.map(hopDuration),
+            trails: [],
+            head: L.circleMarker([segments[0].a.latitude, segments[0].a.longitude], {
+                radius: 5, color: '#fff', weight: 1.5, fillColor: color, fillOpacity: 1, interactive: false,
+            }).addTo(trailLayer),
+            doneAt: null,
+        };
+        anim.trails.push(newTrail(anim, segments[0]));
+        active.push(anim);
+        pulse(segments[0].a, color);
+    }
+
+    function newTrail(anim, segment) {
+        return L.polyline([[segment.a.latitude, segment.a.longitude]], {
+            color: anim.color,
+            weight: 3,
+            opacity: 0.9,
+            dashArray: segment.dashed ? '4 6' : null,
+            interactive: false,
+        }).addTo(trailLayer);
+    }
+
+    function removeAnimation(anim) {
+        const i = active.indexOf(anim);
+        if (i >= 0) active.splice(i, 1);
+        trailLayer.removeLayer(anim.head);
+        anim.trails.forEach(t => trailLayer.removeLayer(t));
+    }
+
+    function pulse(node, color) {
+        const ring = L.circleMarker([node.latitude, node.longitude], {
+            radius: 4, color, weight: 2, fill: false, opacity: 0.9, interactive: false,
+        }).addTo(trailLayer);
+        rings.push({ ring, start: clock });
+    }
+
+    function frame(now) {
+        if (lastFrame === null) lastFrame = now;
+        const dt = now - lastFrame;
+        lastFrame = now;
+        if (!paused) clock += dt * speed;
+
+        for (const anim of active.slice()) {
+            if (anim.doneAt !== null) {
+                const t = (clock - anim.doneAt) / TRAIL_FADE_MS;
+                if (t >= 1) { removeAnimation(anim); continue; }
+                anim.trails.forEach(trail => trail.setStyle({ opacity: 0.9 * (1 - t) }));
+                continue;
+            }
+            let segment = anim.segments[anim.index];
+            let progress = (clock - anim.segmentStart) / anim.durations[anim.index];
+            while (progress >= 1) {
+                anim.trails[anim.index].setLatLngs([
+                    [segment.a.latitude, segment.a.longitude], [segment.b.latitude, segment.b.longitude],
+                ]);
+                pulse(segment.b, anim.color);
+                anim.segmentStart += anim.durations[anim.index];
+                anim.index++;
+                if (anim.index >= anim.segments.length) {
+                    anim.doneAt = clock;
+                    trailLayer.removeLayer(anim.head);
+                    break;
+                }
+                segment = anim.segments[anim.index];
+                anim.trails.push(newTrail(anim, segment));
+                progress = (clock - anim.segmentStart) / anim.durations[anim.index];
+            }
+            if (anim.doneAt !== null) continue;
+            const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+            const lat = segment.a.latitude + (segment.b.latitude - segment.a.latitude) * eased;
+            const lng = segment.a.longitude + (segment.b.longitude - segment.a.longitude) * eased;
+            anim.head.setLatLng([lat, lng]);
+            anim.trails[anim.index].setLatLngs([[segment.a.latitude, segment.a.longitude], [lat, lng]]);
+        }
+
+        for (let i = rings.length - 1; i >= 0; i--) {
+            const r = rings[i];
+            const t = (clock - r.start) / 900;
+            if (t >= 1) {
+                trailLayer.removeLayer(r.ring);
+                rings.splice(i, 1);
+                continue;
+            }
+            r.ring.setRadius(4 + t * 16);
+            r.ring.setStyle({ opacity: 0.9 * (1 - t) });
+        }
+        requestAnimationFrame(frame);
+    }
+
+    /* ------------------------------------------------------------------
+     * Packets
+     * ------------------------------------------------------------------ */
+    function handlePacket(packet) {
+        if (!packet || typeof packet !== 'object') return;
+        if (!packet.payload_type_name && !packet.route_type_name) return; // not an RF packet
+
+        const history = typeof packet.stream_ts === 'number' && packet.stream_ts < pageLoadedAt - HISTORY_SLACK_S;
+        const route = buildRoute(packet);
+        const segments = segmentsFor(route);
+        const group = groupFor(packet.payload_type_name);
+
+        totalPackets++;
+        hopsTotal += route.total;
+        hopsResolved += route.resolved;
+        if (!history) recentTimes.push(Date.now());
+        segments.forEach(s => bumpHeat(s.a, s.b));
+        updateStats();
+
+        // Companions that originate traffic get a marker even when hidden in bulk.
+        if (route.origin && !isRepeaterRole(route.origin.node.role) && !route.origin.node.is_local) {
+            ensureMarker(route.origin.node);
+        }
+
+        const entry = { packet, route, segments, group, history };
+        addFeedItem(entry);
+
+        if (history || disabledGroups.has(group.id) || paused) return;
+        scheduleLive(entry);
+    }
+
+    // Packets reach us in 2-second database-poll batches; space them out by
+    // their capture times so a batch plays back as it happened.
+    function scheduleLive(entry) {
+        const now = performance.now();
+        const ts = typeof entry.packet.stream_ts === 'number' ? entry.packet.stream_ts * 1000 : null;
+        let delay = 0;
+        if (ts !== null) {
+            let target = liveOffset === null ? null : ts + liveOffset;
+            if (target === null || target < now - 500 || target > now + 5000) {
+                liveOffset = now - ts;
+                target = now;
+            }
+            delay = Math.max(0, target - now);
+        }
+        setTimeout(() => play(entry), delay);
+    }
+
+    function play(entry) {
+        if (!entry.segments.length) return;
+        startAnimation(entry.segments, entry.group.color);
+        if (follow && map) {
+            const bounds = L.latLngBounds(entry.segments.flatMap(s => [
+                [s.a.latitude, s.a.longitude], [s.b.latitude, s.b.longitude],
+            ]));
+            if (!map.getBounds().contains(bounds)) map.flyToBounds(bounds.pad(0.3), { duration: 0.6, maxZoom: 13 });
+        }
+    }
+
+    function updateStats() {
+        const cutoff = Date.now() - 60000;
+        while (recentTimes.length && recentTimes[0] < cutoff) recentTimes.shift();
+        $('stat-rate').textContent = recentTimes.length;
+        $('stat-total').textContent = totalPackets;
+        $('stat-resolved').textContent = hopsTotal ? `${Math.round(100 * hopsResolved / hopsTotal)}%` : '–';
+    }
+
+    /* ------------------------------------------------------------------
+     * Feed
+     * ------------------------------------------------------------------ */
+    function formatTime(packet) {
+        const seconds = typeof packet.stream_ts === 'number' ? packet.stream_ts : null;
+        const date = seconds !== null ? new Date(seconds * 1000) : (packet.datetime ? new Date(packet.datetime) : new Date());
+        return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString();
+    }
+
+    function addFeedItem(entry) {
+        const list = $('traffic-feed');
+        const empty = $('traffic-feed-empty');
+        if (empty) empty.remove();
+
+        const { packet, route, group } = entry;
+        const item = document.createElement('li');
+        item.className = 'traffic-feed-item' + (entry.history ? ' history' : '');
+        item.tabIndex = 0;
+
+        const top = document.createElement('div');
+        top.className = 'traffic-feed-top';
+        const badge = document.createElement('span');
+        badge.className = 'traffic-type-badge';
+        badge.style.background = group.color;
+        badge.textContent = packet.payload_type_name || 'UNKNOWN';
+        top.appendChild(badge);
+        const routeType = document.createElement('span');
+        routeType.className = 'traffic-feed-meta';
+        routeType.textContent = `${String(packet.route_type_name || '').replace('TRANSPORT_', 'T-').toLowerCase()} · ${route.total} hop${route.total === 1 ? '' : 's'}`;
+        top.appendChild(routeType);
+        const time = document.createElement('span');
+        time.className = 'traffic-feed-time';
+        time.textContent = formatTime(packet);
+        top.appendChild(time);
+        item.appendChild(top);
+
+        const path = document.createElement('div');
+        path.className = 'traffic-feed-route';
+        route.stops.forEach((stop, i) => {
+            if (i) path.appendChild(document.createTextNode(' → '));
+            const span = document.createElement('span');
+            span.textContent = (stop.guess ? '~' : '') + (stop.label || '?');
+            if (!stop.node) span.className = 'unresolved';
+            path.appendChild(span);
+        });
+        item.appendChild(path);
+
+        const metaParts = [];
+        if (packet.snr !== undefined && packet.snr !== null) metaParts.push(`SNR ${packet.snr} dB`);
+        if (packet.rssi !== undefined && packet.rssi !== null) metaParts.push(`RSSI ${packet.rssi}`);
+        if (route.total) metaParts.push(`${route.resolved}/${route.total} hops placed`);
+        if (!entry.segments.length) metaParts.push('nothing to draw');
+        if (metaParts.length) {
+            const meta = document.createElement('div');
+            meta.className = 'traffic-feed-meta';
+            meta.textContent = metaParts.join(' · ');
+            item.appendChild(meta);
+        }
+
+        const replay = () => {
+            if (!entry.segments.length) return;
+            const bounds = L.latLngBounds(entry.segments.flatMap(s => [
+                [s.a.latitude, s.a.longitude], [s.b.latitude, s.b.longitude],
+            ]));
+            map.flyToBounds(bounds.pad(0.3), { duration: 0.5, maxZoom: 13 });
+            startAnimation(entry.segments, group.color);
+        };
+        item.addEventListener('click', replay);
+        item.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); replay(); } });
+
+        // Replayed history arrives newest first; live packets go on top.
+        if (entry.history) list.appendChild(item);
+        else list.insertBefore(item, list.firstChild);
+        while (list.children.length > MAX_FEED) list.removeChild(entry.history ? list.firstChild : list.lastChild);
+    }
+
+    /* ------------------------------------------------------------------
+     * Map setup
+     * ------------------------------------------------------------------ */
+    const TILE_LAYERS = {
+        light: {
+            url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+            attribution: '© OpenStreetMap contributors',
+        },
+        dark: {
+            styleUrl: 'https://tiles.openfreemap.org/styles/dark',
+            url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+            attribution: '© OpenStreetMap contributors',
+        },
+    };
+
+    function siteTheme() {
+        return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    }
+
+    let vectorSupported = null;
+    function canUseVector() {
+        if (vectorSupported !== null) return vectorSupported;
+        vectorSupported = false;
+        try {
+            if (typeof L.maplibreGL === 'function' && typeof window.maplibregl !== 'undefined') {
+                vectorSupported = Boolean(document.createElement('canvas').getContext('webgl2'));
+            }
+        } catch {
+            vectorSupported = false;
+        }
+        return vectorSupported;
+    }
+
+    function setBaseTileLayer() {
+        if (!map) return;
+        const theme = siteTheme();
+        const cfg = TILE_LAYERS[theme];
+        if (baseTileLayer) map.removeLayer(baseTileLayer);
+        const useVector = Boolean(cfg.styleUrl) && canUseVector();
+        baseTileLayer = useVector
+            ? L.maplibreGL({ style: cfg.styleUrl })
+            : L.tileLayer(cfg.url, { attribution: cfg.attribution, maxZoom: 18 });
+        $('traffic-map-wrap').classList.toggle('traffic-basemap-fallback', theme === 'dark' && !useVector);
+        baseTileLayer.addTo(map);
+    }
+
+    window.addEventListener('maplibre-ready', () => {
+        vectorSupported = null;
+        setBaseTileLayer();
+    });
+    new MutationObserver(setBaseTileLayer).observe(document.documentElement, {
+        attributes: true, attributeFilter: ['data-theme'],
+    });
+
+    function buildLegend() {
+        const legend = $('traffic-legend');
+        TYPE_GROUPS.forEach(group => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.title = `Show or hide ${group.label.toLowerCase()} packets`;
+            const swatch = document.createElement('span');
+            swatch.className = 'traffic-swatch';
+            swatch.style.background = group.color;
+            button.appendChild(swatch);
+            button.appendChild(document.createTextNode(group.label));
+            button.addEventListener('click', () => {
+                if (disabledGroups.has(group.id)) disabledGroups.delete(group.id);
+                else disabledGroups.add(group.id);
+                button.classList.toggle('off', disabledGroups.has(group.id));
+            });
+            legend.appendChild(button);
+        });
+    }
+
+    function initMap() {
+        map = L.map('traffic-map', { zoomControl: true, preferCanvas: true }).setView([0, 0], 2);
+        setBaseTileLayer();
+        heatLayer.addTo(map);
+        companionLayer.addTo(map);
+        nodeLayer.addTo(map);
+        trailLayer.addTo(map);
+        requestAnimationFrame(frame);
+    }
+
+    async function loadNodes() {
+        setStatus('Loading nodes…');
+        try {
+            const response = await fetch(window.appUrl('/api/traffic/nodes'));
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            (data.nodes || []).forEach(n => addNode({
+                public_key: String(n.public_key || '').toLowerCase(),
+                name: n.name,
+                latitude: Number(n.latitude),
+                longitude: Number(n.longitude),
+                role: n.role,
+                is_local: Boolean(n.is_local),
+            }));
+            const framing = repeaters.concat(localNode ? [localNode] : []);
+            if (framing.length) {
+                // Frame the repeaters near us rather than every far-flung contact.
+                const anchor = localNode || framing[0];
+                const near = framing.filter(n => distanceKm(n, anchor) <= 150);
+                const pts = (near.length >= 2 ? near : framing).map(n => [n.latitude, n.longitude]);
+                map.fitBounds(L.latLngBounds(pts).pad(0.1), { maxZoom: 12 });
+            }
+            if (!localNode) {
+                setStatus('Bot position unknown: set [Bot] bot_latitude / bot_longitude to anchor routes at your radio.');
+            } else if (!repeaters.length) {
+                setStatus('No located repeaters yet: hops appear once repeaters advertise a position.');
+            } else {
+                setStatus('');
+            }
+        } catch (e) {
+            console.error('Traffic map: failed to load nodes', e);
+            setStatus('Could not load nodes for the map.');
+        }
+    }
+
+    function connectSocket() {
+        const socket = window.connectionManager && window.connectionManager.socket;
+        if (!socket) {
+            setStatus(IS_ADMIN ? 'Live connection unavailable.' : 'Log in to see live traffic.');
+            return;
+        }
+        const subscribe = () => socket.emit('subscribe_packets');
+        socket.on('connect', subscribe);
+        if (socket.connected) subscribe();
+        socket.on('packet_data', handlePacket);
+    }
+
+    /* ------------------------------------------------------------------
+     * Controls
+     * ------------------------------------------------------------------ */
+    function bindControls() {
+        $('btn-pause').addEventListener('click', e => {
+            paused = !paused;
+            const btn = e.currentTarget;
+            btn.classList.toggle('active', paused);
+            btn.querySelector('i').className = paused ? 'fas fa-play' : 'fas fa-pause';
+            btn.querySelector('span').textContent = paused ? 'Resume' : 'Pause';
+        });
+        $('sel-speed').addEventListener('change', e => { speed = parseFloat(e.target.value) || 1; });
+        $('btn-heat').addEventListener('click', e => {
+            showHeat = !showHeat;
+            e.currentTarget.classList.toggle('active', showHeat);
+            if (showHeat) heatLayer.addTo(map); else map.removeLayer(heatLayer);
+        });
+        $('btn-companions').addEventListener('click', e => {
+            showAllCompanions = !showAllCompanions;
+            e.currentTarget.classList.toggle('active', showAllCompanions);
+            if (showAllCompanions) nodes.forEach(ensureMarker);
+            else {
+                companionLayer.clearLayers();
+                for (const [key, marker] of markers) {
+                    if (!nodeLayer.hasLayer(marker)) markers.delete(key);
+                }
+            }
+        });
+        $('btn-follow').addEventListener('click', e => {
+            follow = !follow;
+            e.currentTarget.classList.toggle('active', follow);
+        });
+        $('btn-clear').addEventListener('click', () => {
+            active.slice().forEach(removeAnimation);
+            rings.splice(0).forEach(r => trailLayer.removeLayer(r.ring));
+            heatLayer.clearLayers();
+            linkHeat.clear();
+            const list = $('traffic-feed');
+            list.replaceChildren();
+            const empty = document.createElement('li');
+            empty.className = 'traffic-feed-empty';
+            empty.id = 'traffic-feed-empty';
+            empty.textContent = 'Waiting for packets…';
+            list.appendChild(empty);
+            totalPackets = 0;
+            hopsTotal = 0;
+            hopsResolved = 0;
+            recentTimes.length = 0;
+            updateStats();
+        });
+        setInterval(updateStats, 5000);
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        buildLegend();
+        bindControls();
+        initMap();
+        await loadNodes();
+        connectSocket();
+    });
+})();
+</script>
+{% endblock %}
