@@ -56,6 +56,11 @@ def _settings(config: Any) -> dict[str, Any]:
     # Quotes let the separator carry spaces, which configparser would strip.
     if len(separator) >= 2 and separator[0] == separator[-1] == '"':
         separator = separator[1:-1]
+    # Same escapes as reply templates, so "\n" puts one hop per line. The
+    # template's own escapes are decoded before {path_names} is filled in, so
+    # the separator has to be decoded here. Deferred: utils imports this module.
+    from .utils import decode_escape_sequences
+    separator = decode_escape_sequences(separator)
     return {
         "max_name_length": max(1, get_int("path_names_max_name_length", DEFAULT_MAX_NAME_LENGTH)),
         "max_bytes": max(0, get_int("path_names_max_bytes", DEFAULT_MAX_BYTES)),

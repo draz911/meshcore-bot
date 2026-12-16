@@ -9,6 +9,7 @@ semantic versioning.
 ### Added
 
 - Web viewer **Traffic Map** page (`/traffic`): a live map that animates each packet the radio hears along its route, sender through each repeater to the bot, coloured by packet type, with per-type filters, pause and speed controls, per-link traffic heat, follow mode and a clickable feed that replays any packet. Path prefixes are placed on the nearest matching repeater; hops that can't be placed are bridged with a dashed line. Backed by the new admin-only `GET /api/traffic/nodes`.
+- `[Path_Command] path_names_separator` understands `\n`, `\t` and `\\` like reply templates, so `{path_names}` can list one hop per line.
 
 ## [1.3.0] - 2026-12-06
 

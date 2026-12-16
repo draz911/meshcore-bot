@@ -1378,6 +1378,7 @@ path_names_max_name_length = 10
 # Byte budget for the whole value (0 = no limit). The default separator is 3 bytes.
 path_names_max_bytes = 60
 # Text between hops. Quote it to keep surrounding spaces: path_names_separator = " > "
+# \n puts one hop per line, as in reply templates: path_names_separator = \n
 path_names_separator = ▸
 # Confidence (0-1) a colliding prefix needs before its name is shown.
 path_names_min_confidence = 0.9

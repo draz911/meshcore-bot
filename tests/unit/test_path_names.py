@@ -94,6 +94,13 @@ class TestFormatPathNames:
         msg = _message(["a1b2", "e5f6"], 2)
         assert format_path_names(bot, msg, lookup_func=_lookup) == "BlcHl > KlsG3"
 
+    def test_newline_separator_puts_one_hop_per_line(self):
+        # configparser hands over the two characters "\" "n"; they must become a newline,
+        # because the template's own escapes are decoded before {path_names} is filled in.
+        bot = _bot(path_names_separator="\\n")
+        msg = _message(["a1b2", "c3d4", "e5f6"], 2)
+        assert format_path_names(bot, msg, lookup_func=_lookup) == "BlackHls\nKalamaSum\nKelsoG3"
+
     def test_byte_budget(self):
         bot = _bot(path_names_max_bytes="20")
         msg = _message(["a1b2", "c3d4", "e5f6", "a1b2", "c3d4", "e5f6"], 2)
